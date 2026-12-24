@@ -10,6 +10,8 @@
  *   Terrarium; dane m.in. SRTM/GMTED2010 (USGS), ETOPO1 (NOAA), EU-DEM.
  */
 
+import { POLAND_OUTLINE } from "./geo-data";
+
 export type MapLayerId = "satellite" | "terrain" | "map" | "night";
 
 export const LAYER_ATTRIBUTION: Record<MapLayerId, string> = {
@@ -66,7 +68,7 @@ export interface BBox {
 }
 
 /** Obszar makiety: Polska z sąsiedztwem (Bałtyk, Niemcy, Czechy, Słowacja, Ukraina, Białoruś, Litwa). */
-export const WORLD_BBOX: BBox = { minLon: 13.2, maxLon: 24.9, minLat: 48.55, maxLat: 55.35 };
+export const WORLD_BBOX: BBox = { minLon: 10.5, maxLon: 27.5, minLat: 46.8, maxLat: 57.2 };
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -89,11 +91,19 @@ export interface MosaicResult {
  * zgodnych z projekcją sceny (x ~ lon, y ~ lat), korygując zniekształcenie
  * Web Mercator rysowaniem każdego kafelka w poziomych paskach.
  */
+export interface MosaicOptions {
+  /** Wzmocnienie kolorów zdjęć satelitarnych (zimowe zdjęcia są wyblakłe). */
+  enhance?: boolean;
+  /** Przygaszenie obszaru poza granicą Polski (tylko duża mozaika bazowa). */
+  dimOutsidePoland?: boolean;
+}
+
 export async function buildTileMosaic(
   layer: "satellite" | "map",
   bbox: BBox,
   zoom: number,
   targetWidth = 2048,
+  options: MosaicOptions = {},
 ): Promise<MosaicResult> {
   const tl = lonLatToTile(bbox.minLon, bbox.maxLat, zoom);
   const br = lonLatToTile(bbox.maxLon, bbox.minLat, zoom);
@@ -109,10 +119,15 @@ export async function buildTileMosaic(
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext("2d")!;
-  g.fillStyle = "#33506b";
+  // Neutralny kolor lądu pod brakującymi kafelkami — nigdy niebieski,
+  // żeby dziury w danych nie wyglądały jak woda na środku Polski.
+  g.fillStyle = "#77815f";
   g.fillRect(0, 0, W, H);
   const px = (lon: number) => ((lon - bbox.minLon) / lonSpan) * W;
   const py = (lat: number) => ((bbox.maxLat - lat) / latSpan) * H;
+  // UWAGA: celowo bez ctx.filter — saturate() na setkach pasków kafelków
+  // blokuje wątek główny na słabszych telefonach. Kolory wzmacnia materiał
+  // terenu (ekspozycja + ocieplenie), nie canvas.
 
   const jobs: Promise<boolean>[] = [];
   for (let ty = y0; ty <= y1; ty++) {
@@ -148,6 +163,17 @@ export async function buildTileMosaic(
   }
   const results = await Promise.all(jobs);
   const coverage = results.filter(Boolean).length / Math.max(1, results.length);
+  if (options.dimOutsidePoland && lonSpan > 5) {
+    // Sąsiednie kraje lekko przygaszone, Polska zostaje jasna i czytelna.
+    g.beginPath();
+    g.rect(0, 0, W, H);
+    POLAND_OUTLINE.forEach(([lon, lat], i) =>
+      i === 0 ? g.moveTo(px(lon), py(lat)) : g.lineTo(px(lon), py(lat)),
+    );
+    g.closePath();
+    g.fillStyle = "rgba(9, 22, 36, 0.24)";
+    g.fill("evenodd");
+  }
   return { canvas, coverage };
 }
 
@@ -238,5 +264,7 @@ export function demHeightAt(dem: DemGrid | null, lat: number, lon: number): numb
 /** Przeskalowanie wysokości terenu w scenie (jednostka = 1 km): Tatry ~15 j. */
 export const TERRAIN_EXAGGERATION = 6;
 export function terrainY(heightM: number): number {
-  return Math.max(-0.35, (heightM / 1000) * TERRAIN_EXAGGERATION);
+  // Dno Bałtyku wyraźnie pod taflą wody (y=-0,28), ląd przybrzeżny nad nią —
+  // linia brzegowa wynika z DEM, a nie z prostokąta wody na cały świat.
+  return Math.max(-0.55, (heightM / 1000) * TERRAIN_EXAGGERATION);
 }

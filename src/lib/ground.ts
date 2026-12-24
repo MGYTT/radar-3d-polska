@@ -109,20 +109,35 @@ function hypsometricCanvas(dem: DemGrid | null): HTMLCanvasElement {
   return c;
 }
 
+let maxAnisotropy = 8;
 function canvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  // Maksymalna anizotropia urządzenia + mipmapy: bez tego pochylona mapa
+  // prążkuje i „pływa” (jeden z objawów zgłoszonych przez Maksa).
+  tex.anisotropy = maxAnisotropy;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   return tex;
 }
 
-export async function buildGround(): Promise<Ground> {
+export async function buildGround(anisotropy = 8): Promise<Ground> {
+  maxAnisotropy = Math.min(8, Math.max(1, anisotropy)); // >8 zabija swiftshader/słabsze GPU
   const group = new THREE.Group();
+  // Mozaika bazowa z8/2560 px: na widoku całej Polski (ok. 360 px ekranu)
+  // to więcej niż rozdzielczość telefonu, a start jest szybki; ostrość przy
+  // przybliżeniu daje łatka LOD (z11–z14). Z9 blokowało start na telefonie.
   const [dem, satellite] = await Promise.all([
-    loadDem(WORLD_BBOX, 8).catch(() => null),
-    buildTileMosaic("satellite", WORLD_BBOX, 8, 2048).catch(() => null),
+    loadDem(WORLD_BBOX, 8, 384, 336).catch(() => null),
+    buildTileMosaic("satellite", WORLD_BBOX, 8, 2560, {
+      enhance: true,
+      dimOutsidePoland: true,
+    }).catch(() => null),
   ]);
-  const topoPromise = buildTileMosaic("map", WORLD_BBOX, 8, 2048).catch(() => null);
+  const topoPromise = buildTileMosaic("map", WORLD_BBOX, 8, 2560, {
+    dimOutsidePoland: true,
+  }).catch(() => null);
   const coverage = {
     satellite: satellite?.coverage ?? 0,
     map: 0,
@@ -154,8 +169,8 @@ export async function buildGround(): Promise<Ground> {
     (WORLD_BBOX.minLat + WORLD_BBOX.maxLat) / 2,
     (WORLD_BBOX.minLon + WORLD_BBOX.maxLon) / 2,
   );
-  const segX = 256;
-  const segY = 240;
+  const segX = 288;
+  const segY = 256;
   const geo = new THREE.PlaneGeometry(widthKm, heightKm, segX, segY);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
@@ -173,11 +188,34 @@ export async function buildGround(): Promise<Ground> {
   }
   geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   geo.computeVertexNormals();
+  // Cieniowanie zboczy w kolorach wierzchołków: rzeźba DEM (Tatry, Sudety,
+  // Beskidy) ma być widoczna także na zdjęciu satelitarnym, bez niebieskiej mgły.
+  {
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const lon = 19.4 + x / 68.5;
+      const lat = 52.0 - z / 111.19;
+      const h = demHeightAt(dem, lat, lon);
+      const hx = demHeightAt(dem, lat, lon + 0.03) - h;
+      const hy = demHeightAt(dem, lat + 0.022, lon) - h;
+      const slope = Math.min(1, Math.hypot(hx, hy) / 420);
+      const shade = 1 + slope * 0.16 * Math.sign(hx + hy || 1) + Math.min(0.1, Math.max(0, h - 700) / 9000);
+      colors[i * 3] = shade;
+      colors[i * 3 + 1] = shade;
+      colors[i * 3 + 2] = shade;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  }
   const terrainMat = new THREE.MeshStandardMaterial({
     map: textures.satellite,
-    roughness: 0.96,
+    roughness: 0.98,
     metalness: 0,
+    vertexColors: true,
   });
+  // Lekkie ocieplenie zdjęcia (zimowa satelita jest szarobrązowa).
+  terrainMat.color.setRGB(1.13, 1.09, 1.0);
   const terrain = new THREE.Mesh(geo, terrainMat);
   terrain.receiveShadow = true;
   group.add(terrain);
@@ -190,36 +228,54 @@ export async function buildGround(): Promise<Ground> {
   base.position.set(center.x, -2.1, center.z);
   group.add(base);
 
-  // Bałtyk i wody: animowana powierzchnia shaderowa pod poziomem lądu.
+  // Bałtyk: tafla TYLKO nad morzem (kształt wybrzeża), pod poziomem lądu.
+  // W v3 prostokąt 2800×2200 na cały świat z-fightował z nizinami Polski
+  // i zalewał kraj niebieskim — stąd wrażenie mapy „pod wodą”.
   const waterUniforms = {
     uTime: { value: 0 },
     uNight: { value: 0 },
   };
+  const coast: [number, number][] = [
+    [10.5, 57.2], [27.5, 57.2], [27.5, 54.95], [23.8, 54.72],
+    [22.35, 54.42], [21.2, 54.62], [19.9, 54.58], [18.95, 54.72],
+    [18.05, 54.88], [16.95, 54.58], [15.65, 54.38], [14.65, 54.08],
+    [13.95, 54.38], [10.5, 54.3],
+  ];
+  const waterShape = new THREE.Shape();
+  coast.forEach(([lon, lat], i) => {
+    const p = project(lat, lon);
+    if (i === 0) waterShape.moveTo(p.x, -p.z);
+    else waterShape.lineTo(p.x, -p.z);
+  });
+  waterShape.closePath();
+  const waterGeo = new THREE.ShapeGeometry(waterShape);
+  waterGeo.rotateX(-Math.PI / 2);
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(2800, 2200, 1, 1),
+    waterGeo,
     new THREE.ShaderMaterial({
       transparent: true,
+      depthWrite: false,
       uniforms: waterUniforms,
       vertexShader: `
-        varying vec2 vUv; varying vec3 vWorld;
-        void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.0); vWorld=w.xyz;
+        varying vec3 vWorld;
+        void main(){ vec4 w=modelMatrix*vec4(position,1.0); vWorld=w.xyz;
           gl_Position=projectionMatrix*viewMatrix*w; }`,
       fragmentShader: `
-        varying vec2 vUv; varying vec3 vWorld;
+        varying vec3 vWorld;
         uniform float uTime; uniform float uNight;
-        float wave(vec2 p){ return sin(p.x*0.55+uTime*0.7)*0.5+sin(p.y*0.83-uTime*0.55)*0.35+sin((p.x+p.y)*0.31+uTime*0.4)*0.4; }
+        float wave(vec2 p){ return sin(p.x*0.11+uTime*0.35)*0.5+sin(p.y*0.16-uTime*0.28)*0.35+sin((p.x+p.y)*0.06+uTime*0.2)*0.4; }
         void main(){
-          float w=wave(vWorld.xz*0.55);
-          vec3 day=mix(vec3(0.10,0.30,0.47),vec3(0.22,0.47,0.64),0.5+0.28*w);
-          vec3 night=mix(vec3(0.015,0.05,0.10),vec3(0.05,0.11,0.18),0.5+0.28*w);
+          float w=wave(vWorld.xz);
+          vec3 day=mix(vec3(0.07,0.23,0.36),vec3(0.16,0.38,0.52),0.5+0.3*w);
+          vec3 night=mix(vec3(0.012,0.04,0.08),vec3(0.04,0.09,0.15),0.5+0.3*w);
           vec3 col=mix(day,night,uNight);
-          float sparkle=smoothstep(0.92,1.2,w)*0.18*(1.0-uNight*0.6);
-          gl_FragColor=vec4(col+sparkle,0.94);
+          float sparkle=smoothstep(1.02,1.25,w)*0.10*(1.0-uNight*0.6);
+          gl_FragColor=vec4(col+sparkle,0.86);
         }`,
     }),
   );
-  water.rotation.x = -Math.PI / 2;
-  water.position.set(center.x, -0.42, center.z);
+  water.position.y = -0.28;
+  water.renderOrder = 1;
   group.add(water);
 
   // Granica Polski — cienka jasna linia na terenie.
@@ -227,11 +283,41 @@ export async function buildGround(): Promise<Ground> {
     const p = project(lat, lon);
     return new THREE.Vector3(p.x, terrainYAt(lat, lon) + 0.35, p.z);
   });
-  const border = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(borderPts),
-    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }),
-  );
-  group.add(border);
+  // Wstęga granicy (linia 1 px znika na telefonie): jasny kontur kraju.
+  {
+    const verts: number[] = [];
+    const idx: number[] = [];
+    const W2 = 0.32;
+    borderPts.forEach((p, i) => {
+      const prev = borderPts[Math.max(0, i - 1)];
+      const next = borderPts[Math.min(borderPts.length - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dz = next.z - prev.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = (-dz / len) * W2;
+      const nz = (dx / len) * W2;
+      verts.push(p.x - nx, p.y, p.z - nz, p.x + nx, p.y, p.z + nz);
+      if (i > 0) {
+        const a = (i - 1) * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    });
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    bg.setIndex(idx);
+    const border = new THREE.Mesh(
+      bg,
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    border.renderOrder = 2;
+    group.add(border);
+  }
 
   // Światła miast nocą.
   const rand = rng(5150);
@@ -341,17 +427,31 @@ export async function buildGround(): Promise<Ground> {
   }
   group.add(airspace);
 
-  // Chmury z METAR przy lotniskach.
+  // Chmury z METAR przy lotniskach: miękkie sprite'y, nie szare dyski/UFO.
   const clouds = new THREE.Group();
   clouds.visible = true;
   group.add(clouds);
-  const cloudMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.2,
-    roughness: 1,
-    depthWrite: false,
-  });
+  const cloudCanvas = document.createElement("canvas");
+  cloudCanvas.width = cloudCanvas.height = 256;
+  {
+    const g = cloudCanvas.getContext("2d")!;
+    const crand0 = rng(4242);
+    for (let i = 0; i < 26; i++) {
+      const cx = 50 + crand0() * 156;
+      const cy = 96 + crand0() * 64;
+      const r = 26 + crand0() * 46;
+      const grad = g.createRadialGradient(cx, cy, 2, cx, cy, r);
+      grad.addColorStop(0, "rgba(255,255,255,0.20)");
+      grad.addColorStop(0.6, "rgba(255,255,255,0.09)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  const cloudTex = new THREE.CanvasTexture(cloudCanvas);
+  cloudTex.colorSpace = THREE.SRGBColorSpace;
   const updateClouds = (metars: Metar[]) => {
     clouds.clear();
     const crand = rng(777);
@@ -359,33 +459,48 @@ export async function buildGround(): Promise<Ground> {
       const ap = AIRPORTS.find((a) => a.icao === m.icao);
       if (!ap || !m.clouds.length) continue;
       const cover = m.clouds[0].cover;
-      const amount = cover === "OVC" || cover === "VV" ? 16 : cover === "BKN" ? 11 : cover === "SCT" ? 6 : 3;
+      const amount = cover === "OVC" || cover === "VV" ? 8 : cover === "BKN" ? 6 : cover === "SCT" ? 4 : 2;
       const baseFt = m.clouds[0].baseFt ?? 3000;
       const p = project(ap.lat, ap.lon);
-      const y = terrainYAt(ap.lat, ap.lon) + 2 + Math.sqrt(baseFt) * 0.11;
+      // Wysoko i daleko od makiety: chmura ma być tłem, nie plackiem nad pasem.
+      const y = terrainYAt(ap.lat, ap.lon) + 13 + Math.sqrt(baseFt) * 0.14;
       for (let i = 0; i < amount; i++) {
-        const puff = new THREE.Mesh(new THREE.SphereGeometry(2.2 + crand() * 2.4, 12, 8), cloudMat);
-        puff.scale.y = 0.22;
-        puff.position.set(p.x + (crand() - 0.5) * 34, y + crand() * 1.6, p.z + (crand() - 0.5) * 26);
-        clouds.add(puff);
+        const mat = new THREE.SpriteMaterial({
+          map: cloudTex,
+          transparent: true,
+          opacity: 0.32 + crand() * 0.25,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(mat);
+        const w = 20 + crand() * 22;
+        sprite.scale.set(w, w * 0.27, 1);
+        sprite.position.set(
+          p.x + (crand() - 0.5) * 95,
+          y + crand() * 4,
+          p.z + (crand() - 0.5) * 75,
+        );
+        sprite.renderOrder = 5;
+        clouds.add(sprite);
       }
     }
   };
 
   /* Łatka szczegółów (LOD): wyższa rozdzielczość wokół celu kamery. */
   const detailMat = new THREE.MeshStandardMaterial({
-    roughness: 0.96,
+    roughness: 0.98,
     transparent: true,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
+  detailMat.color.setRGB(1.13, 1.09, 1.0);
   const alphaCanvas = document.createElement("canvas");
   alphaCanvas.width = alphaCanvas.height = 256;
   {
     const g = alphaCanvas.getContext("2d")!;
-    const grad = g.createRadialGradient(128, 128, 70, 128, 128, 128);
+    const grad = g.createRadialGradient(128, 128, 96, 128, 128, 128);
     grad.addColorStop(0, "rgba(255,255,255,1)");
-    grad.addColorStop(0.6, "rgba(255,255,255,1)");
+    grad.addColorStop(0.85, "rgba(255,255,255,1)");
     grad.addColorStop(1, "rgba(255,255,255,0)");
     g.fillStyle = grad;
     g.fillRect(0, 0, 256, 256);
@@ -417,7 +532,7 @@ export async function buildGround(): Promise<Ground> {
       detailLoading = "";
       detailMat.map = tex;
       detailMat.needsUpdate = true;
-      const seg = 56;
+      const seg = 72;
       const g = new THREE.PlaneGeometry(sizeKm, sizeKm, seg, seg);
       g.rotateX(-Math.PI / 2);
       const pp = g.attributes.position;
@@ -429,7 +544,7 @@ export async function buildGround(): Promise<Ground> {
         const vLat = 52.0 - z / 111.19;
         pp.setX(i, x);
         pp.setZ(i, z);
-        pp.setY(i, terrainYAt(vLat, vLon) + 0.07);
+        pp.setY(i, terrainYAt(vLat, vLon) + 0.2);
       }
       g.computeVertexNormals();
       if (!detailMesh) {
@@ -447,7 +562,7 @@ export async function buildGround(): Promise<Ground> {
       apply(cached);
       return;
     }
-    buildTileMosaic(srcLayer, bbox, zoom, 1536)
+    buildTileMosaic(srcLayer, bbox, zoom, 2048, { enhance: srcLayer === "satellite" })
       .then((mosaic) => {
         if (mosaic.coverage < 0.35) {
           detailLoading = "";
@@ -468,6 +583,7 @@ export async function buildGround(): Promise<Ground> {
   };
 
   let currentLayer: MapLayerId = "satellite";
+  let cloudsUserVisible = true;
   return {
     group,
     dem,
@@ -476,7 +592,9 @@ export async function buildGround(): Promise<Ground> {
     setLayer(layer) {
       currentLayer = layer;
       terrainMat.map = textures[layer];
-      terrainMat.color.set(layer === "night" ? 0x5a6d8f : 0xffffff);
+      if (layer === "night") terrainMat.color.setRGB(0.42, 0.5, 0.66);
+      else terrainMat.color.setRGB(1.13, 1.09, 1.0);
+      detailMat.color.copy(terrainMat.color);
       terrainMat.needsUpdate = true;
       if (detailMesh) detailMesh.visible = layer !== "terrain";
       detailKey = "";
@@ -486,21 +604,26 @@ export async function buildGround(): Promise<Ground> {
       cityLightsMat.opacity = k * 0.95;
       starMat.opacity = k * 0.9;
       if (currentLayer !== "night") {
-        const v = 1 - k * 0.32;
-        terrainMat.color.setRGB(v, v, Math.min(1, v + k * 0.08));
+        const v = 1 - k * 0.42;
+        terrainMat.color.setRGB(v * 1.13, v * 1.09, Math.min(1, v + k * 0.05));
+        detailMat.color.copy(terrainMat.color);
       }
     },
     setAirspaceVisible(v) {
       airspace.visible = v;
     },
     setCloudsVisible(v) {
+      cloudsUserVisible = v;
       clouds.visible = v;
     },
     updateClouds,
     updateDetail,
     tick(timeSec, camDist = 800) {
       waterUniforms.uTime.value = timeSec;
-      cityLightsMat.size = Math.min(2.4, Math.max(0.16, camDist * 0.0017));
+      // Chmury tylko na bliskich kadrach: na widoku Polski setki dużych
+      // przezroczystych sprite'ów zabijały wydajność (overdraw).
+      clouds.visible = cloudsUserVisible && camDist < 650;
+      cityLightsMat.size = Math.min(1.7, Math.max(0.12, camDist * 0.0012));
     },
   };
 }

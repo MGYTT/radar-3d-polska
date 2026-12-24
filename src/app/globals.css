@@ -869,3 +869,42 @@ a { color: #7dd3fc; }
   .radar-root.sheet-open .top-btn { display: none; }
   .radar-root.sheet-open .brand-sub { display: none; }
 }
+
+/* ---------- v4: tytuł bez ucinania, atrybucja poza minimapą ---------- */
+.brand { flex: 1 1 auto; max-width: 46vw; }
+.brand-name { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 430px) {
+  .brand { padding: 6px 9px 6px 7px; gap: 7px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .brand-name { font-size: 13.5px; }
+  .brand-sub { font-size: 9.5px; }
+  .top-btn { width: 42px; height: 42px; }
+}
+.attribution {
+  left: auto; right: 12px; text-align: right;
+  bottom: calc(var(--safe-b) + var(--tabbar-h) + 8px);
+  max-width: min(52vw, 260px);
+  background: rgba(7, 22, 37, 0.55);
+  border-radius: 8px; padding: 3px 7px;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .attribution { left: auto; right: 12px; bottom: 8px; }
+}
+@media (min-width: 900px) {
+  .attribution { left: auto; right: 16px; bottom: 12px; }
+  .radar-root.sheet-open .attribution { right: 436px; }
+}
+
+@media (max-width: 430px) {
+  .brand { max-width: 37vw; }
+  .brand-name { font-size: 12.5px; }
+  .live-meta { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
+}
+
+@media (max-width: 430px) {
+  .brand { flex: none; max-width: none; }
+  .brand-name { font-size: 13px; }
+  .brand-sub { display: none; }
+  .top-btn { width: 40px; height: 40px; }
+  .live-pill { padding: 5px 9px; }
+}

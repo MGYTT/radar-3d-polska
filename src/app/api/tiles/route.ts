@@ -42,7 +42,7 @@ export async function GET(req: Request) {
   // Tylko obszar makiety (Polska z sąsiedztwem) — to nie jest otwarty proxy.
   const lon = tileLon(x, z);
   const lat = tileLat(y, z);
-  if (lon < 11 || lon > 26.5 || lat < 47.5 || lat > 56.5) {
+  if (lon < 9 || lon > 28.5 || lat < 46 || lat > 58.5) {
     return NextResponse.json({ error: "poza obszarem mapy" }, { status: 400 });
   }
   try {

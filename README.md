@@ -143,3 +143,22 @@ na żywo.
   widoczna. Replay odtwarza tylko pozycje nagrane w tej przeglądarce od otwarcia
   strony (maks. 30 minut).
 - To nie jest narzędzie nawigacyjne.
+
+
+## Wersja 4 — naprawa wyglądu mapy i makiet
+
+- Efekt „mapa pod wodą” usunięty u źródła: mgła jest proporcjonalna do kadru
+  (wcześniej stała niebieska mgła zasłaniała ponad połowę sceny startowej),
+  tafla wody istnieje tylko na Bałtyku wzdłuż prawdziwej linii brzegowej
+  (wcześniej prostokąt na cały świat z-fightował z nizinami), bufor głębi
+  kamery dopasowuje się do dystansu, tło mozaiki kafelków jest neutralne,
+  a sąsiednie kraje są przygaszone zamiast niebieskich.
+- Ostrość: anizotropia urządzenia (do 8), mipmaps, łatka szczegółów
+  satelitarnych pod kamerą (zoom 13 przy lotnisku, 12/11/10 w regionie)
+  z kwantyzacją celu, cieniowanie zboczy z DEM.
+- Makiety EPKK/EPWA/EPGD powiększone do ×7,5, widok Lotnisko otwiera się
+  blisko (terminal, rękawy, samoloty i oznaczenia pasa w kadrze), Wieża
+  i Spotter bliżej pasa; budynki z elewacjami szkła i osobnymi dachami,
+  szyld terminala, pojazdy obsługi, parking, tekstury betonu i asfaltu.
+- Chmury METAR jako miękkie, półprzezroczyste sprite'y zamiast szarych
+  dysków; cienie samolotów subtelniejsze.

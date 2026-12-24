@@ -29,6 +29,12 @@ import {
   type Metar,
 } from "@/lib/mechanics";
 import { buildGround, type Ground } from "@/lib/ground";
+import {
+  cameraNearFar,
+  detailSpecForDistance,
+  fogDensityForDistance,
+  quantizeDetailTarget,
+} from "@/lib/view-quality";
 import { LAYER_ATTRIBUTION, type MapLayerId } from "@/lib/tiles";
 import { sunDirection, sunPosition } from "@/lib/sun";
 import {
@@ -443,26 +449,29 @@ export default function RadarApp() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(mount.clientWidth, mount.clientHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.24;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x9fc7e8);
-    scene.fog = new THREE.FogExp2(0xbcd6ea, 0.00042);
+    scene.background = new THREE.Color(0xa8c8e4);
+    // Mgła proporcjonalna do kadru (aktualizowana w pętli) — stała gęstość
+    // z v3 zalewała widok Polski niebieskim jak pod wodą.
+    scene.fog = new THREE.FogExp2(0xc4d9ea, 0.0001);
     const camera = new THREE.PerspectiveCamera(
       50,
       mount.clientWidth / mount.clientHeight,
-      0.05,
-      7000,
+      14,
+      8000,
     );
     const aspect0 = mount.clientWidth / mount.clientHeight;
-    const fit0 = Math.min(1.45, Math.max(1, 0.6 / aspect0));
-    camera.position.set(0, 1460 * fit0, 985 * fit0);
+    const fit0 = Math.min(1.4, Math.max(1, 0.58 / aspect0));
+    // Bardziej z góry: Polska wypełnia kadr, mniej pustego nieba i wody na dole.
+    camera.position.set(0, 1330 * fit0, 560 * fit0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0, -75);
+    controls.target.set(0, 0, 40);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI * 0.495;
@@ -470,8 +479,8 @@ export default function RadarApp() {
     controls.maxDistance = 2100;
     controls.update();
 
-    const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x6b7a5a, 0.95);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.32);
+    const hemi = new THREE.HemisphereLight(0xeef4fa, 0x7d8a66, 0.98);
+    const ambient = new THREE.AmbientLight(0xfff6e8, 0.3);
     const sun = new THREE.DirectionalLight(0xfff2dd, 2.3);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -482,13 +491,13 @@ export default function RadarApp() {
     sc.right = 260;
     sc.top = 260;
     sc.bottom = -260;
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 2.2;
+    sun.shadow.bias = -0.00025;
+    sun.shadow.normalBias = 0.35;
     scene.add(hemi, ambient, sun, sun.target);
 
     const shadowBlobs = new THREE.InstancedMesh(
       new THREE.CircleGeometry(1, 20),
-      new THREE.MeshBasicMaterial({ color: 0x0a1622, transparent: true, opacity: 0.3, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0x0a1622, transparent: true, opacity: 0.18, depthWrite: false }),
       400,
     );
     shadowBlobs.rotation.x = 0; // macierze instancji ustawiają orientację
@@ -516,7 +525,7 @@ export default function RadarApp() {
     threeRef.current = three;
 
     let disposed = false;
-    buildGround().then((ground) => {
+    buildGround(renderer.capabilities.getMaxAnisotropy()).then((ground) => {
       if (disposed) return;
       three.ground = ground;
       scene.add(ground.group);
@@ -559,10 +568,10 @@ export default function RadarApp() {
       t.sun.target.position.set(0, 0, 0);
       const warm = sunPos.phase === "golden" && !forcedNight;
       t.sun.color.set(warm ? 0xffb36b : 0xfff2dd);
-      t.sun.intensity = forcedNight ? 0.25 : THREE.MathUtils.clamp(0.35 + elev / 22, 0.25, 2.4);
-      t.hemi.intensity = 0.95 - nightFactor * 0.38;
-      t.ambient.intensity = 0.34 - nightFactor * 0.08;
-      const day = new THREE.Color(warm ? 0xf2c49b : 0x9fc7e8);
+      t.sun.intensity = forcedNight ? 0.25 : THREE.MathUtils.clamp(0.85 + elev / 18, 0.55, 2.5);
+      t.hemi.intensity = 0.98 - nightFactor * 0.55;
+      t.ambient.intensity = 0.3 - nightFactor * 0.14;
+      const day = new THREE.Color(warm ? 0xe9c9a8 : 0xa8c8e4);
       const night = new THREE.Color(0x060d1c);
       const bg = day.lerp(night, nightFactor);
       t.scene.background = bg;
@@ -656,23 +665,25 @@ export default function RadarApp() {
         const aspect = mountRef.current
           ? mountRef.current.clientWidth / mountRef.current.clientHeight
           : 1;
-        const fit = Math.min(1.45, Math.max(1, 0.6 / aspect));
-        flyTo(new THREE.Vector3(0, 1460 * fit, 985 * fit), new THREE.Vector3(0, 0, -75));
+        const fit = Math.min(1.4, Math.max(1, 0.58 / aspect));
+        flyTo(new THREE.Vector3(0, 1330 * fit, 560 * fit), new THREE.Vector3(0, 0, 40));
       } else if (next === "airport") {
-        const dist = ap.detailed ? 41 : 60;
+        // Bliski kadr: makieta wypełnia większość ekranu telefonu od razu
+        // (terminal, rękawy, samoloty), oddalenie gestem do całego lotniska.
+        const dist = ap.detailed ? 30 : 46;
         flyTo(
-          new THREE.Vector3(c.x - fwd.x * dist * 0.55, gy + dist * 0.72, c.z - fwd.y * dist * 0.55 + dist * 0.42),
+          new THREE.Vector3(c.x - fwd.x * dist * 0.28, gy + dist * 0.64, c.z + dist * 0.52),
           new THREE.Vector3(c.x, gy, c.z),
         );
       } else if (next === "tower") {
         flyTo(
-          new THREE.Vector3(c.x - fwd.x * 5.5, gy + 3.4, c.z - fwd.y * 5.5 + 3),
-          new THREE.Vector3(c.x + fwd.x * 14, gy + 0.6, c.z + fwd.y * 14),
+          new THREE.Vector3(c.x - fwd.x * 4.2, gy + 2.6, c.z - fwd.y * 4.2 + 2.2),
+          new THREE.Vector3(c.x + fwd.x * 12, gy + 0.4, c.z + fwd.y * 12),
         );
       } else if (next === "spotter") {
         flyTo(
-          new THREE.Vector3(c.x - fwd.x * 11, gy + 1.5, c.z - fwd.y * 11 + 4.5),
-          new THREE.Vector3(c.x, gy + 1.2, c.z),
+          new THREE.Vector3(c.x - fwd.x * 8.5, gy + 1.15, c.z - fwd.y * 8.5 + 3.4),
+          new THREE.Vector3(c.x + fwd.x * 2, gy + 0.9, c.z + fwd.y * 2),
         );
       } else if (next === "chase" || next === "cockpit") {
         const targetHex =
@@ -741,6 +752,26 @@ export default function RadarApp() {
       t.ground?.tick(timeSec, t.camera.position.distanceTo(t.controls.target));
       const camDistNow = t.camera.position.distanceTo(t.controls.target);
       t.sun.castShadow = camDistNow < 430;
+      // Mgła i płaszczyzny obcinania proporcjonalne do kadru.
+      if (t.scene.fog instanceof THREE.FogExp2) {
+        t.scene.fog.density = fogDensityForDistance(camDistNow);
+      }
+      const nf = cameraNearFar(camDistNow);
+      if (Math.abs(t.camera.near - nf.near) > nf.near * 0.25 || Math.abs(t.camera.far - nf.far) > nf.far * 0.25) {
+        t.camera.near = nf.near;
+        t.camera.far = nf.far;
+        t.camera.updateProjectionMatrix();
+      }
+      // Frustum cieni tylko wokół kadru — ostre cienie bez prążków acne.
+      if (t.sun.castShadow) {
+        const ext = Math.min(280, Math.max(34, camDistNow * 0.85));
+        const sc2 = t.sun.shadow.camera as THREE.OrthographicCamera;
+        if (Math.abs(sc2.right - ext) > ext * 0.3) {
+          sc2.left = -ext; sc2.right = ext; sc2.top = ext; sc2.bottom = -ext;
+          sc2.updateProjectionMatrix();
+        }
+        t.sun.target.position.copy(t.controls.target);
+      }
 
       const data = displayRef.current.filter((a) => matchesFilter(a, st.filter));
       const camDist = t.camera.position.distanceTo(t.controls.target);
@@ -827,7 +858,8 @@ export default function RadarApp() {
           const altK = THREE.MathUtils.clamp(1 - ((a.altFt ?? 0) / 42000), 0.25, 1);
           eul.set(-Math.PI / 2, 0, 0);
           q.setFromEuler(eul);
-          scl.set(scale * 0.62 * (2 - altK), scale * 0.62 * (2 - altK), 1);
+          const blobR = Math.min(0.55, scale * 0.5 * (2 - altK));
+          scl.set(blobR, blobR, 1);
           m4.compose(new THREE.Vector3(p.x, gy + 0.32, p.z), q, scl);
           t.shadowBlobs.setMatrixAt(blobIdx++, m4);
         }
@@ -961,8 +993,11 @@ export default function RadarApp() {
       if (t.ground && now - lastDetailAt > 1600) {
         lastDetailAt = now;
         const target = unproject(t.controls.target.x, t.controls.target.z);
-        if (camDist < 110) t.ground.updateDetail(target.lat, target.lon, 19, 13, st.layer);
-        else if (camDist < 300) t.ground.updateDetail(target.lat, target.lon, 85, 10, st.layer);
+        const spec = detailSpecForDistance(camDist);
+        if (spec) {
+          const q = quantizeDetailTarget(target.lat, target.lon, spec.sizeKm);
+          t.ground.updateDetail(q.lat, q.lon, spec.sizeKm, spec.zoom, st.layer);
+        }
       }
 
       // Kompas: obrót igły bez re-renderu React (bezpośrednio w DOM).
@@ -1636,8 +1671,8 @@ export default function RadarApp() {
         </div>
       )}
 
-      <div className="attribution">
-        {LAYER_ATTRIBUTION[layer]} • ADS-B:{" "}
+      <div className="attribution" title={LAYER_ATTRIBUTION[layer]}>
+        Powered by Esri • ADS-B:{" "}
         <a href="https://adsb.fi" target="_blank" rel="noreferrer">
           adsb.fi
         </a>
@@ -2001,7 +2036,7 @@ export default function RadarApp() {
                 </button>
               </div>
               <span className="setting-desc">
-                Realistyczna: prawdziwe wymiary ×16 (przy lotnisku ×6, jak makieta).
+                Realistyczna: prawdziwe wymiary ×16 (przy lotnisku ×7,5, jak makieta).
               </span>
             </div>
             <div className="setting-block">
@@ -2166,7 +2201,7 @@ export default function RadarApp() {
             </p>
             <p>
               Pozycje i geografia są prawdziwe, ale wysokość terenu jest przeskalowana ×6,
-              wysokość lotu skompresowana, a makiety lotnisk powiększone ×6 (budynki: prawdziwy
+              wysokość lotu skompresowana, a makiety lotnisk powiększone ×7,5 (budynki: prawdziwy
               obrys z OSM, przybliżona wysokość). Warstwa CTR/TMA jest przybliżona. To nie jest
               narzędzie nawigacyjne.
             </p>
