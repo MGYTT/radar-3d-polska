@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { AIRPORTS, CITIES, project, type AirportInfo } from "./geo";
+import { AIRPORT_OSM } from "./airport-osm-data";
 import { NEIGHBOUR_OUTLINES, POLAND_OUTLINE } from "./geo-data";
 import { liveryFor, sizeClass } from "./aircraft-logic";
 import type { Aircraft } from "./types";
@@ -459,6 +460,72 @@ function engine(r: number, len: number, color: string): THREE.Group {
   return group;
 }
 
+
+/** Prawdziwe wymiary typów (długość i rozpiętość w metrach). */
+export const AIRCRAFT_DIMS: Record<string, { lengthM: number; spanM: number }> = {
+  A320: { lengthM: 37.6, spanM: 35.8 }, A20N: { lengthM: 37.6, spanM: 35.8 },
+  A321: { lengthM: 44.5, spanM: 35.8 }, A21N: { lengthM: 44.5, spanM: 35.8 },
+  A319: { lengthM: 33.8, spanM: 35.8 }, A332: { lengthM: 58.8, spanM: 60.3 },
+  A333: { lengthM: 63.7, spanM: 60.3 }, A359: { lengthM: 66.8, spanM: 64.8 },
+  A35K: { lengthM: 73.8, spanM: 64.8 }, A388: { lengthM: 72.7, spanM: 79.8 },
+  B738: { lengthM: 39.5, spanM: 35.8 }, B38M: { lengthM: 39.5, spanM: 35.9 },
+  B739: { lengthM: 42.1, spanM: 35.8 }, B39M: { lengthM: 42.2, spanM: 35.9 },
+  B763: { lengthM: 54.9, spanM: 47.6 }, B772: { lengthM: 63.7, spanM: 60.9 },
+  B77W: { lengthM: 73.9, spanM: 64.8 }, B788: { lengthM: 56.7, spanM: 60.1 },
+  B789: { lengthM: 62.8, spanM: 60.1 }, B78X: { lengthM: 68.3, spanM: 60.1 },
+  B744: { lengthM: 70.7, spanM: 64.4 }, B748: { lengthM: 76.3, spanM: 68.4 },
+  E170: { lengthM: 29.9, spanM: 26 }, E175: { lengthM: 31.7, spanM: 26 },
+  E190: { lengthM: 36.2, spanM: 28.7 }, E195: { lengthM: 38.7, spanM: 28.7 },
+  E290: { lengthM: 36.2, spanM: 33.7 }, E295: { lengthM: 41.5, spanM: 33.7 },
+  CRJ9: { lengthM: 36.4, spanM: 24.9 }, AT72: { lengthM: 27.2, spanM: 27.1 },
+  AT76: { lengthM: 27.2, spanM: 27.1 }, DH8D: { lengthM: 32.8, spanM: 28.4 },
+  A400: { lengthM: 45.1, spanM: 42.4 }, C17: { lengthM: 53, spanM: 51.8 },
+  C130: { lengthM: 29.8, spanM: 40.4 }, C295: { lengthM: 24.5, spanM: 25.8 },
+  F16: { lengthM: 15, spanM: 9.5 }, F35: { lengthM: 15.7, spanM: 10.7 },
+  EUFI: { lengthM: 15.9, spanM: 10.9 }, C172: { lengthM: 8.3, spanM: 11 },
+};
+
+export function realLengthKm(a: Aircraft): number {
+  const d = AIRCRAFT_DIMS[(a.typeCode ?? "").toUpperCase()];
+  if (d) return d.lengthM / 1000;
+  const cls = sizeClass(a);
+  return cls === "wide" ? 0.064 : cls === "regional" ? 0.036 : cls === "small" ? 0.012 :
+    cls === "heli" ? 0.014 : cls === "military-jet" ? 0.016 : cls === "military-transport" ? 0.042 : 0.04;
+}
+
+const titleTextureCache = new Map<string, THREE.Texture>();
+function titleTexture(text: string, color: string): THREE.Texture {
+  const key = `${text}|${color}`;
+  const cached = titleTextureCache.get(key);
+  if (cached) return cached;
+  const tex = canvasTexture(512, 64, (g) => {
+    g.clearRect(0, 0, 512, 64);
+    g.fillStyle = color;
+    g.font = "bold 44px Arial, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text.toUpperCase(), 256, 34);
+  });
+  titleTextureCache.set(key, tex);
+  return tex;
+}
+
+function addNavLights(group: THREE.Group, span: number) {
+  const mk = (color: number, name: string, x: number, y: number, z: number, r = 0.012) => {
+    const s = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 8, 8),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }),
+    );
+    s.position.set(x, y, z);
+    s.name = name;
+    group.add(s);
+  };
+  mk(0xff2a2a, "nav-light", -span / 2, 0, 0.1); // lewe skrzydło — czerwone
+  mk(0x2aff66, "nav-light", span / 2, 0, 0.1); // prawe — zielone
+  mk(0xffffff, "strobe", 0, 0.02, 0.52, 0.014);
+  mk(0xff2222, "beacon", 0, 0.075, 0.02, 0.016);
+}
+
 /**
  * Proceduralny, ale rozpoznawalny model samolotu o długości 1 jednostki,
  * nos skierowany na -Z. Malowanie wg linii, sylwetka wg klasy typu.
@@ -525,7 +592,9 @@ export function createAircraftModel(a: Aircraft): THREE.Group {
   const radius = cls === "wide" ? 0.062 : cls === "small" ? 0.05 : 0.055;
   group.add(fuselage(radius, livery.body, livery.belly));
 
-  const span = cls === "wide" ? 0.98 : cls === "regional" ? 0.86 : cls === "small" ? 0.92 : 0.9;
+  const dims = AIRCRAFT_DIMS[(a.typeCode ?? "").toUpperCase()];
+  const span = dims ? Math.min(1.12, Math.max(0.55, dims.spanM / dims.lengthM)) :
+    cls === "wide" ? 0.98 : cls === "regional" ? 0.86 : cls === "small" ? 0.92 : 0.9;
   const mainWing = wing(span, cls === "wide" ? 0.2 : 0.16, 0.13, "#c7d0da");
   mainWing.position.set(0, cls === "military-transport" || cls === "small" ? radius * 0.95 : -radius * 0.35, 0.03);
   mainWing.rotation.z = 0.045;
@@ -580,6 +649,24 @@ export function createAircraftModel(a: Aircraft): THREE.Group {
       }
     }
   }
+  // Napis linii na kadłubie (obie strony, bez lustrzanego odbicia).
+  if (cls !== "military-transport" && cls !== "small") {
+    const titleMat = new THREE.MeshBasicMaterial({
+      map: titleTexture(livery.name.replace(" Polish Airlines", ""), livery.accent),
+      transparent: true,
+      side: THREE.FrontSide,
+    });
+    for (const side of [-1, 1]) {
+      const title = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.042), titleMat);
+      title.position.set(side * radius * 1.01, radius * 0.55, -0.18);
+      title.rotation.y = side * (Math.PI / 2);
+      group.add(title);
+    }
+  }
+  addNavLights(group, span);
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = true;
+  });
   return group;
 }
 
@@ -646,29 +733,6 @@ function glassTexture(base: string): THREE.Texture {
   });
 }
 
-function building(w: number, h: number, d: number, wall: string, roof: string): THREE.Group {
-  const group = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(wall, 0.8));
-  body.position.y = h / 2;
-  const roofMesh = new THREE.Mesh(new THREE.BoxGeometry(w * 1.04, h * 0.12, d * 1.04), mat(roof, 0.9));
-  roofMesh.position.y = h + h * 0.06;
-  group.add(body, roofMesh);
-  return group;
-}
-
-function terminalBuilding(width: number, depth: number, height: number): THREE.Group {
-  const group = new THREE.Group();
-  const glass = new THREE.Mesh(
-    new THREE.BoxGeometry(width, height, depth),
-    new THREE.MeshStandardMaterial({ map: glassTexture("#cfd6dd"), roughness: 0.35, metalness: 0.25 }),
-  );
-  glass.position.y = height / 2;
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(width * 1.05, height * 0.14, depth * 1.12), mat("#5b6672", 0.7));
-  roof.position.y = height + height * 0.07;
-  group.add(glass, roof);
-  return group;
-}
-
 function controlTower(height: number): THREE.Group {
   const group = new THREE.Group();
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, height, 10), mat("#d8dde2", 0.7));
@@ -696,177 +760,240 @@ function parkedPlane(callsign: string, typeCode: string, scale: number): THREE.G
 }
 
 /**
- * Stylizowana makieta lotniska w prawdziwym miejscu i z prawdziwym kierunkiem pasów.
- * Układ budynków uproszczony (nie jest to model CAD) — UI/README to oznaczają.
- * Lokalny układ: pas wzdłuż osi Z, -X = lewa strona kierunku pasa.
+ * Makieta lotniska z prawdziwej geometrii OpenStreetMap (pasy, drogi
+ * kołowania, płyty, terminale, hangary), przeskalowanej AIRPORT_SCALE×
+ * wokół środka lotniska i osadzonej w terenie satelitarnym — bez płyty bazowej.
+ * Budynki mają prawdziwy obrys, wysokość przybliżoną. UI/README to oznaczają.
  */
-export function buildAirportDiorama(airport: AirportInfo): THREE.Group {
+function localPoint(airport: AirportInfo, lon: number, lat: number): THREE.Vector2 {
+  const c = project(airport.lat, airport.lon);
+  const p = project(lat, lon);
+  return new THREE.Vector2((p.x - c.x) * AIRPORT_SCALE, (p.z - c.z) * AIRPORT_SCALE);
+}
+
+/** Wstęga o stałej szerokości wzdłuż linii łamanej (pas / droga kołowania). */
+function ribbon(points: THREE.Vector2[], width: number, y: number, material: THREE.Material): THREE.Mesh {
+  const verts: number[] = [];
+  const uvs: number[] = [];
+  const idx: number[] = [];
+  let dist = 0;
+  points.forEach((p, i) => {
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+    const dir = next.clone().sub(prev).normalize();
+    const normal = new THREE.Vector2(-dir.y, dir.x).multiplyScalar(width / 2);
+    if (i > 0) dist += p.distanceTo(points[i - 1]);
+    verts.push(p.x - normal.x, y, p.y - normal.y, p.x + normal.x, y, p.y + normal.y);
+    uvs.push(0, dist, 1, dist);
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function polygonMesh(points: THREE.Vector2[], y: number, material: THREE.Material): THREE.Mesh | null {
+  if (points.length < 3) return null;
+  const shape = new THREE.Shape();
+  points.forEach((p, i) => (i === 0 ? shape.moveTo(p.x, -p.y) : shape.lineTo(p.x, -p.y)));
+  shape.closePath();
+  const geo = new THREE.ShapeGeometry(shape);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.y = y;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function extrudedPolygon(
+  points: THREE.Vector2[],
+  height: number,
+  material: THREE.Material,
+): THREE.Mesh | null {
+  if (points.length < 3) return null;
+  const shape = new THREE.Shape();
+  points.forEach((p, i) => (i === 0 ? shape.moveTo(p.x, -p.y) : shape.lineTo(p.x, -p.y)));
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+export function buildAirportDiorama(
+  airport: AirportInfo,
+  terrainYAt: (lat: number, lon: number) => number = () => 0,
+): THREE.Group {
   const group = new THREE.Group();
   const pos = project(airport.lat, airport.lon);
-  group.position.set(pos.x, 3.1, pos.z);
+  const groundY = terrainYAt(airport.lat, airport.lon);
+  group.position.set(pos.x, groundY + 0.12, pos.z);
+  const features = AIRPORT_OSM[airport.icao] ?? [];
 
-  const mainRunway = airport.runways[0];
-  const runwayLen = (mainRunway.lengthM / 1000) * AIRPORT_SCALE;
-  const runwayWid = 0.42 * AIRPORT_SCALE * 0.62;
-
-  // Podstawa makiety — trawa z fakturą.
-  const baseSize = runwayLen * 1.3;
-  const grassTex = canvasTexture(256, 256, (g) => {
-    g.fillStyle = "#6f9e57";
-    g.fillRect(0, 0, 256, 256);
-    const rand = rng(airport.icao.charCodeAt(2) * 100);
-    for (let i = 0; i < 1600; i++) {
-      g.fillStyle = rand() > 0.5 ? "rgba(255,255,220,0.08)" : "rgba(20,60,20,0.12)";
-      g.fillRect(rand() * 256, rand() * 256, 4, 4);
-    }
-  });
-  grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
-  grassTex.repeat.set(8, 8);
-  const base = new THREE.Mesh(
-    new THREE.BoxGeometry(baseSize, 0.35, baseSize * 0.74),
-    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }),
-  );
-  base.position.y = 0.1;
-  base.rotation.y = (-mainRunway.headingDeg * Math.PI) / 180;
-  group.add(base);
-
-  const field = new THREE.Group();
-  field.rotation.y = (-mainRunway.headingDeg * Math.PI) / 180;
-  group.add(field);
-
-  const asphalt = mat("#3a4048", 0.95);
-  const concrete = mat("#9aa1a8", 0.95);
-
-  // Pasy startowe.
-  airport.runways.forEach((rw, idx) => {
-    const len = (rw.lengthM / 1000) * AIRPORT_SCALE;
-    const runway = new THREE.Mesh(
-      new THREE.BoxGeometry(runwayWid, 0.12, len),
-      new THREE.MeshStandardMaterial({ map: runwayTexture(rw.designators), roughness: 0.95 }),
-    );
-    runway.position.y = 0.34;
-    if (idx > 0) {
-      // Drugi pas EPWA przecina pierwszy pod prawdziwym kątem względnym.
-      const rel = ((rw.headingDeg - mainRunway.headingDeg) * Math.PI) / 180;
-      runway.rotation.y = -rel;
-      runway.position.x = -runwayLen * 0.08;
-    }
-    field.add(runway);
-    // Światła krawędziowe pasa.
-    const lightMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
-    const lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 6, 6), lightMat, 44);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < 22; i++) {
-      const z = -len / 2 + (i / 21) * len;
-      m.setPosition(-runwayWid / 2 - 0.16, 0.42, z);
-      lights.setMatrixAt(i * 2, m);
-      m.setPosition(runwayWid / 2 + 0.16, 0.42, z);
-      lights.setMatrixAt(i * 2 + 1, m);
-    }
-    if (idx > 0) lights.rotation.y = runway.rotation.y;
-    field.add(lights);
-  });
-
-  // Strona terminala: EPKK/EPWA po lewej (-X), EPGD po prawej (+X).
-  const side = airport.icao === "EPGD" ? 1 : -1;
-  const apronX = side * (runwayWid / 2 + 2.6);
-
-  // Droga kołowania równoległa + łączniki, z żółtą linią środkową.
-  const taxiway = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.1, runwayLen * 0.92), asphalt);
-  taxiway.position.set(side * (runwayWid / 2 + 1.15), 0.32, 0);
-  field.add(taxiway);
+  const taxiMat = new THREE.MeshStandardMaterial({ color: 0x454c55, roughness: 0.96 });
+  const concrete = new THREE.MeshStandardMaterial({ color: 0x9aa1a8, roughness: 0.95 });
   const yellow = new THREE.MeshBasicMaterial({ color: 0xf2c230 });
-  const taxiLine = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.02, runwayLen * 0.92), yellow);
-  taxiLine.position.set(taxiway.position.x, 0.39, 0);
-  field.add(taxiLine);
-  for (const z of [-runwayLen * 0.32, 0, runwayLen * 0.32]) {
-    const link = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 0.8), asphalt);
-    link.position.set(side * (runwayWid / 2 + 0.55), 0.32, z);
-    field.add(link);
+
+  // Płyty postojowe (prawdziwe obrysy OSM).
+  for (const f of features.filter((x) => x.k === "apron")) {
+    const pts = f.p.map(([lon, lat]) => localPoint(airport, lon, lat));
+    const mesh = polygonMesh(pts, 0.1, concrete);
+    if (mesh) group.add(mesh);
+  }
+  // Drogi kołowania z żółtą linią środkową.
+  for (const f of features.filter((x) => x.k === "taxiway")) {
+    const pts = f.p.map(([lon, lat]) => localPoint(airport, lon, lat));
+    if (pts.length < 2) continue;
+    group.add(ribbon(pts, 0.34, 0.13, taxiMat));
+    group.add(ribbon(pts, 0.045, 0.16, yellow));
+  }
+  // Pasy z teksturą oznaczeń; numery dobrane do kierunku linii OSM.
+  const runwayEnds: { a: THREE.Vector2; b: THREE.Vector2 }[] = [];
+  features
+    .filter((x) => x.k === "runway")
+    .forEach((f, idx) => {
+      const pts = f.p.map(([lon, lat]) => localPoint(airport, lon, lat));
+      if (pts.length < 2) return;
+      const rw = airport.runways[Math.min(idx, airport.runways.length - 1)];
+      const tex = runwayTexture(rw.designators);
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      // UV wstęgi: v = dystans w jednostkach; przeskaluj do 0–1 na długości pasa.
+      const total = pts.reduce((s, p, i) => (i ? s + p.distanceTo(pts[i - 1]) : s), 0);
+      const mesh = ribbon(pts, 0.62, 0.17, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+      const uvAttr = mesh.geometry.attributes.uv;
+      for (let i = 0; i < uvAttr.count; i++) uvAttr.setY(i, uvAttr.getY(i) / Math.max(1, total));
+      group.add(mesh);
+      runwayEnds.push({ a: pts[0], b: pts[pts.length - 1] });
+      // Światła krawędziowe.
+      const lightMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
+      const count = 46;
+      const lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.055, 6, 6), lightMat, count * 2);
+      const m = new THREE.Matrix4();
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      const dir = b.clone().sub(a).normalize();
+      const normal = new THREE.Vector2(-dir.y, dir.x);
+      for (let i = 0; i < count; i++) {
+        const p = a.clone().lerp(b, i / (count - 1));
+        m.setPosition(p.x - normal.x * 0.42, 0.24, p.y - normal.y * 0.42);
+        lights.setMatrixAt(i * 2, m);
+        m.setPosition(p.x + normal.x * 0.42, 0.24, p.y + normal.y * 0.42);
+        lights.setMatrixAt(i * 2 + 1, m);
+      }
+      group.add(lights);
+      // PAPI przy obu progach (2 białe + 2 czerwone).
+      for (const end of [a, b]) {
+        for (let i = 0; i < 4; i++) {
+          const papi = new THREE.Mesh(
+            new THREE.BoxGeometry(0.09, 0.09, 0.09),
+            new THREE.MeshBasicMaterial({ color: i < 2 ? 0xffffff : 0xff3333 }),
+          );
+          const inward = end === a ? dir : dir.clone().negate();
+          const p = end.clone().addScaledVector(inward, 1.6).addScaledVector(normal, 0.75 + i * 0.16);
+          papi.position.set(p.x, 0.26, p.y);
+          group.add(papi);
+        }
+      }
+    });
+
+  // Terminale i hangary — prawdziwy obrys, przybliżona wysokość, szkło i dach.
+  let terminalCenter: THREE.Vector2 | null = null;
+  for (const f of features.filter((x) => x.k === "terminal" || x.k === "hangar")) {
+    const pts = f.p.map(([lon, lat]) => localPoint(airport, lon, lat));
+    const isTerminal = f.k === "terminal";
+    const mesh = extrudedPolygon(
+      pts,
+      isTerminal ? 1.05 : 0.65,
+      isTerminal
+        ? new THREE.MeshStandardMaterial({ map: glassTexture("#cfd6dd"), roughness: 0.35, metalness: 0.25 })
+        : mat("#aeb6bf", 0.85),
+    );
+    if (mesh) {
+      mesh.position.y = 0.12;
+      group.add(mesh);
+    }
+    if (isTerminal && !terminalCenter && pts.length) {
+      terminalCenter = pts
+        .reduce((s, p) => s.add(p), new THREE.Vector2())
+        .multiplyScalar(1 / pts.length);
+    }
   }
 
-  // Płyta postojowa z siatką betonu.
-  const apronTex = canvasTexture(256, 256, (g) => {
-    g.fillStyle = "#a7adb4";
-    g.fillRect(0, 0, 256, 256);
-    g.strokeStyle = "rgba(60,66,74,0.5)";
-    g.lineWidth = 2;
-    for (let i = 0; i <= 256; i += 42) {
-      g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke();
-      g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke();
-    }
-  });
-  apronTex.wrapS = apronTex.wrapT = THREE.RepeatWrapping;
-  apronTex.repeat.set(3, 6);
-  const apron = new THREE.Mesh(
-    new THREE.BoxGeometry(3.4, 0.1, runwayLen * 0.62),
-    new THREE.MeshStandardMaterial({ map: apronTex, roughness: 0.95 }),
-  );
-  apron.position.set(apronX, 0.32, -runwayLen * 0.04);
-  field.add(apron);
+  // Wieża kontroli przy terminalu.
+  const tower = controlTower(2.1);
+  const tc = terminalCenter ?? new THREE.Vector2(-4, 2);
+  tower.position.set(tc.x - 1.6, 0.12, tc.y + 2.4);
+  group.add(tower);
 
-  // Terminal + rękawy + zaparkowane samoloty.
-  const terminal = terminalBuilding(1.7, runwayLen * 0.46, 1.35);
-  terminal.position.set(apronX + side * 2.3, 0.35, -runwayLen * 0.04);
-  field.add(terminal);
-  const stands = airport.icao === "EPWA" ? 6 : 5;
+  // Zaparkowane samoloty, rękawy i pojazdy obsługi przy płycie.
+  const apronPts = features
+    .filter((x) => x.k === "apron")
+    .flatMap((f) => f.p.map(([lon, lat]) => localPoint(airport, lon, lat)));
   const liveries: [string, string][] =
     airport.icao === "EPKK"
       ? [["RYR", "B738"], ["WZZ", "A21N"], ["LOT", "E195"], ["RYR", "B38M"], ["ENT", "B738"]]
       : airport.icao === "EPWA"
         ? [["LOT", "B789"], ["LOT", "E195"], ["LOT", "B38M"], ["DLH", "A320"], ["KLM", "B738"], ["WZZ", "A21N"]]
         : [["WZZ", "A21N"], ["RYR", "B738"], ["LOT", "E195"], ["WZZ", "A320"], ["DLH", "A20N"]];
-  for (let i = 0; i < stands; i++) {
-    const z = -runwayLen * 0.04 - runwayLen * 0.19 + i * (runwayLen * 0.38) / Math.max(1, stands - 1);
-    const jetway = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.34, 0.34), concrete);
-    jetway.position.set(apronX + side * 1.25, 0.75, z);
-    field.add(jetway);
-    const [cs, tc] = liveries[i % liveries.length];
-    const plane = parkedPlane(cs, tc, tc === "B789" ? 3.0 : 2.5);
-    plane.position.set(apronX + side * 0.35, 0.72, z);
-    plane.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    field.add(plane);
-  }
-
-  // Wieża kontroli.
-  const tower = controlTower(2.3);
-  tower.position.set(apronX + side * 3.4, 0.35, runwayLen * 0.16);
-  field.add(tower);
-
-  // Hangary i budynki techniczne.
-  for (let i = 0; i < 3; i++) {
-    const hangar = building(1.7, 0.85, 2.3, "#b9c0c7", "#6b7682");
-    hangar.position.set(apronX + side * 2.6, 0.35, runwayLen * (0.3 + i * 0.11));
-    field.add(hangar);
-  }
-  // Parking i droga dojazdowa przed terminalem.
-  const parking = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, runwayLen * 0.36), mat("#565e68", 0.95));
-  parking.position.set(apronX + side * 4.6, 0.3, -runwayLen * 0.04);
-  field.add(parking);
-  const carColors = ["#d8dde2", "#334155", "#b91c1c", "#1d4ed8", "#e5e7eb", "#111827"];
-  const rand = rng(airport.icao.length * 977);
-  for (let i = 0; i < 42; i++) {
-    const car = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.34), mat(carColors[i % carColors.length], 0.5));
-    car.position.set(
-      apronX + side * (3.9 + rand() * 1.4),
-      0.4,
-      -runwayLen * 0.04 - runwayLen * 0.16 + rand() * runwayLen * 0.32,
+  if (apronPts.length && terminalCenter) {
+    const sorted = [...apronPts].sort(
+      (p, q) => p.distanceTo(terminalCenter!) - q.distanceTo(terminalCenter!),
     );
-    field.add(car);
+    const heading = (airport.runways[0].headingDeg * Math.PI) / 180;
+    liveries.forEach(([cs, tc2], i) => {
+      const anchor = sorted[Math.min(sorted.length - 1, 4 + i * 7)];
+      if (!anchor) return;
+      const plane = parkedPlane(cs, tc2, tc2 === "B789" ? 1.5 : 1.15);
+      plane.position.set(anchor.x, 0.34, anchor.y);
+      plane.rotation.y = -heading + Math.PI / 2;
+      group.add(plane);
+      const jetway = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.26, 0.26), concrete);
+      jetway.position.set(
+        (anchor.x + terminalCenter!.x) / 2,
+        0.55,
+        (anchor.y + terminalCenter!.y) / 2,
+      );
+      jetway.lookAt(new THREE.Vector3(anchor.x, 0.55, anchor.y).add(group.position));
+      group.add(jetway);
+      // Pojazdy obsługi.
+      const rand = rng(i * 131 + 7);
+      for (let v = 0; v < 3; v++) {
+        const veh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.22, 0.12, 0.42),
+          mat(["#e5e7eb", "#f2c230", "#334155"][v % 3], 0.5),
+        );
+        veh.position.set(anchor.x + (rand() - 0.5) * 1.6, 0.2, anchor.y + (rand() - 0.5) * 1.6);
+        veh.rotation.y = rand() * Math.PI;
+        group.add(veh);
+      }
+    });
   }
 
-  group.userData = { airport, field, runwayLen };
+  group.userData = { airport, runwayEnds };
   return group;
 }
 
-/** Prosty znacznik lotniska bez szczegółowej makiety. */
-export function buildAirportMarker(airport: AirportInfo): THREE.Group {
+/** Prosty znacznik lotniska bez szczegółowej makiety, osadzony w terenie. */
+export function buildAirportMarker(
+  airport: AirportInfo,
+  terrainYAt: (lat: number, lon: number) => number = () => 0,
+): THREE.Group {
   const group = new THREE.Group();
   const pos = project(airport.lat, airport.lon);
-  group.position.set(pos.x, 3.2, pos.z);
+  group.position.set(pos.x, terrainYAt(airport.lat, airport.lon) + 0.15, pos.z);
   const rw = airport.runways[0];
   const len = (rw.lengthM / 1000) * 3.2;
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, len), mat("#3a4048", 0.95));
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.12, len), mat("#3a4048", 0.95));
   strip.rotation.y = (-rw.headingDeg * Math.PI) / 180;
   const dot = new THREE.Mesh(
     new THREE.CircleGeometry(0.85, 20),
@@ -878,17 +1005,44 @@ export function buildAirportMarker(airport: AirportInfo): THREE.Group {
   return group;
 }
 
-export function buildAirports(): { group: THREE.Group; dioramas: Map<string, THREE.Group> } {
+export function buildAirports(
+  terrainYAt: (lat: number, lon: number) => number = () => 0,
+): { group: THREE.Group; dioramas: Map<string, THREE.Group> } {
   const group = new THREE.Group();
   const dioramas = new Map<string, THREE.Group>();
   for (const airport of AIRPORTS) {
     if (airport.detailed) {
-      const d = buildAirportDiorama(airport);
+      const d = buildAirportDiorama(airport, terrainYAt);
       dioramas.set(airport.icao, d);
       group.add(d);
     } else {
-      group.add(buildAirportMarker(airport));
+      group.add(buildAirportMarker(airport, terrainYAt));
     }
   }
   return { group, dioramas };
+}
+
+/** Znaczniki miast osadzone w terenie (kropki; nazwy pokazuje warstwa etykiet). */
+export function buildCityMarkers(
+  terrainYAt: (lat: number, lon: number) => number = () => 0,
+): THREE.Group {
+  const group = new THREE.Group();
+  for (const city of CITIES) {
+    const p = project(city.lat, city.lon);
+    const r = city.rank === 1 ? 1.5 : city.rank === 2 ? 1.0 : 0.7;
+    const dot = new THREE.Mesh(
+      new THREE.CircleGeometry(r, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    dot.rotation.x = -Math.PI / 2;
+    dot.position.set(p.x, terrainYAt(city.lat, city.lon) + 0.3, p.z);
+    group.add(dot);
+  }
+  return group;
 }

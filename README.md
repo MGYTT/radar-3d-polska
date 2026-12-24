@@ -1,21 +1,50 @@
 # Radar 3D Polska
 
-Samoloty nad Polską **na żywo** na trójwymiarowej makiecie kraju — strona w Next.js
-(App Router + TypeScript + Three.js), projektowana najpierw na telefon.
+Samoloty nad Polską **na żywo** na realistycznej mapie satelitarnej 3D z prawdziwą
+rzeźbą terenu — strona w Next.js (App Router + TypeScript + Three.js), projektowana
+najpierw na telefon. Instalowalna jako PWA (manifest + ikony).
 
-- Cała Polska jako makieta 3D z prawdziwym obrysem kraju, miastami, rzekami i pasmami górskimi.
-- Prawdziwe śledzenie ADS-B: pozycje, wysokość, prędkość, kurs i prędkość pionowa samolotów,
-  odświeżane co ok. 8 s, z interpolacją ruchu między odczytami.
-- Modele samolotów 3D w malowaniach głównych linii (LOT, Ryanair, Wizz Air, Lufthansa, KLM,
-  Enter Air) oraz szare maszyny wojskowe; sylwetka zależna od typu (szerokokadłubowy, wąskokadłubowy,
-  regionalny, mały, śmigłowiec, odrzutowiec wojskowy, transportowiec).
-- Makiety lotnisk: **Kraków-Balice (EPKK)** szczegółowo, **Warszawa Chopina (EPWA)** i
-  **Gdańsk (EPGD)** w rozpoznawalnym układzie; pozostałe polskie lotniska jako znaczniki z pasami.
-- Widoki kamery: Polska, Lotnisko, Wieża, Spotter przy pasie, Za samolotem, Kokpit.
-  Gesty: przeciąganie, pinch-zoom, obrót i pochylenie (OrbitControls).
-- Wyszukiwarka lotów/lotnisk/miast, filtry (wszystkie, wojskowe, lądujące, startujące,
-  główne linie), lista lotów i panel szczegółów. Liczniki na ekranie liczone są z tego
-  samego zbioru danych, więc nie rozjeżdżają się z listą.
+## Co potrafi (v2)
+
+- **Prawdziwa mapa**: zdjęcia satelitarne Esri World Imagery jako tekstura terenu,
+  z łatką szczegółów (LOD) podążającą za kamerą — przy lotnisku kafelki z13,
+  w regionie z10, baza kraju z8. Warstwy przełączalne: **Satelita / Teren**
+  (hipsometria + cieniowanie zboczy z DEM) / **Mapa** (Esri World Topo) / **Noc**
+  (przyciemniona satelita, światła miast, gwiazdy).
+- **Prawdziwa rzeźba terenu** z DEM (Terrain Tiles/Terrarium, m.in. SRTM):
+  Tatry, Sudety, Beskidy, Bieszczady, wyżyny i niziny we właściwych miejscach,
+  wysokość przeskalowana ×6 (oznaczone w UI). Bałtyk jako animowana powierzchnia
+  shaderowa, mgła atmosferyczna, ACES tone mapping, miękkie cienie przy lotniskach,
+  słońce według prawdziwej godziny w Polsce (dzień / złota godzina / noc).
+- **Prawdziwe śledzenie ADS-B** (adsb.fi, awaryjnie adsb.lol): pozycje, wysokość,
+  prędkość, kurs, prędkość pionowa; odświeżanie co ok. 8 s, interpolacja
+  z ekstrapolacją, przechył w zakręcie z prędkości zmiany kursu, pochylenie
+  z prędkości pionowej, ślad 3D z gradientem wysokości, przewidywana trasa
+  (5 minut), smugi kondensacyjne na dużej wysokości, cień na ziemi.
+- **Modele samolotów** w malowaniach głównych linii z napisami na kadłubie,
+  proporcje z prawdziwych wymiarów typów (A320/B737/B787/A330/E190/ATR/…),
+  światła nawigacyjne (czerwone/zielone), beacon i strobe z realistycznym rytmem.
+  Przełącznik skali: **Czytelna / Realistyczna** (prawdziwe wymiary ×16,
+  przy lotnisku ×6 jak makieta).
+- **Makiety lotnisk EPKK/EPWA/EPGD z geometrii OpenStreetMap** (pasy, drogi
+  kołowania z linią środkową, płyty, obrysy terminali i hangarów), osadzone
+  w terenie satelitarnym — bez pływającej płyty. Światła krawędziowe pasa, PAPI,
+  rękawy, pojazdy obsługi i zaparkowane samoloty. Budynki mają prawdziwy obrys
+  i przybliżoną wysokość; całość przeskalowana ×6 wokół środka lotniska.
+- **Pogoda METAR** (NOAA) dla lotnisk: dekodowanie po polsku, chmury nad
+  lotniskiem wg zachmurzenia i podstawy, pas w użyciu wnioskowany z wiatru
+  (oznaczone jako wnioskowanie, nie ATIS).
+- **Mechaniki**: replay ostatnich 30 minut nagranych w przeglądarce
+  (z prędkością odtwarzania i powrotem do LIVE; replay zawsze oznaczony),
+  alerty w aplikacji (wojskowy, squawk 7500/7600/7700, rzadki typ) i powiadomienia
+  przeglądarki po zgodzie użytkownika, ulubione loty (localStorage), profil
+  pionowy i statystyki wybranego lotu, najbliższe lotnisko z szacowanym czasem
+  dolotu, udostępnianie linku z lotem i widokiem, kinowy auto-tour, HUD
+  w kokpicie, minimapa 2D, warstwa przestrzeni CTR/TMA (przybliżona, oznaczona),
+  przełącznik Jakość/Wydajność (automatyczny start wg urządzenia).
+- Widoki kamery: Polska (cała w kadrze na telefonie), Lotnisko, Wieża, Spotter,
+  Za samolotem, Kokpit. Wyszukiwarka, filtry, lista lotów, etykiety z declutterem
+  bez kolizji i klastrowaniem; liczniki liczone z tego samego zbioru co lista.
 
 ## Uruchomienie
 
@@ -27,7 +56,8 @@ npm run dev      # http://localhost:3000
 Weryfikacja:
 
 ```bash
-npm test         # testy jednostkowe logiki (Vitest)
+npm test         # testy jednostkowe (Vitest): projekcja, kafelki/DEM, słońce,
+                 # replay, alerty, METAR/pas w użyciu, warstwy
 npm run lint
 npm run build
 npm run start
@@ -35,64 +65,56 @@ npm run start
 
 Nie są potrzebne żadne klucze API ani zmienne środowiskowe.
 
-## Źródła danych i limity
+## Architektura
 
-| Dane | Źródło | Uwagi |
+- `src/lib/tiles.ts` — kafelki Web Mercator (Esri), składanie mozaik z korektą
+  Mercatora, DEM Terrarium (dekodowanie, interpolacja wysokości).
+- `src/lib/ground.ts` — siatka terenu z DEM, warstwy, łatka szczegółów LOD,
+  woda, światła miast, gwiazdy, CTR/TMA, chmury z METAR, granica Polski.
+- `src/lib/scene.ts` — modele samolotów (wymiary, malowania, światła), makiety
+  lotnisk z `src/lib/airport-osm-data.ts` (wypieczona geometria OSM).
+- `src/lib/mechanics.ts` — replay, alerty, METAR po polsku, pas w użyciu,
+  statystyki lotu, najbliższe lotnisko/ETA, profil pionowy.
+- `src/lib/sun.ts` — pozycja słońca (algorytm NOAA) dla godziny w Polsce.
+- `src/app/api/aircraft/route.ts` — proxy ADS-B z 4 s cache;
+  `src/app/api/metar/route.ts` — proxy METAR NOAA z 5 min cache.
+
+## Źródła danych, licencje i limity
+
+| Dane | Źródło | Licencja / uwagi |
 | --- | --- | --- |
-| Pozycje samolotów | [adsb.fi](https://adsb.fi) open data API v3 (`opendata.adsb.fi/api/v3/lat/52.0/lon/19.5/dist/250`) | Limit 1 zapytanie/s, promień do 250 NM, użytek osobisty/niekomercyjny, wymagane oznaczenie źródła (jest w UI). |
-| Pozycje (awaryjnie) | [adsb.lol](https://adsb.lol) API v2 | Włączane automatycznie, gdy adsb.fi zwróci błąd (np. 429) albo pustą odpowiedź. |
-| Obrys Polski i sąsiadów | [Natural Earth](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/) 1:10m Admin-0 (domena publiczna) | Uproszczony algorytmem Douglasa–Peuckera do 569 punktów (`src/lib/geo-data.ts`). |
-| Miasta, lotniska, kierunki pasów | Współrzędne geograficzne i dane AIP/OurAirports | Wpisane w `src/lib/geo.ts`. |
+| Pozycje samolotów | [adsb.fi](https://adsb.fi) open data API v3 | Użytek osobisty/niekomercyjny, limit 1 zapytanie/s, wymagane oznaczenie źródła (jest w UI). Przy monetyzacji trzeba zmienić źródło lub licencję. |
+| Pozycje (awaryjnie) | [adsb.lol](https://adsb.lol) API v2 | Włączane, gdy adsb.fi zwróci błąd albo pustą odpowiedź. |
+| Zdjęcia satelitarne | Esri World Imagery (`server.arcgisonline.com`) | Bez klucza; atrybucja „Powered by Esri — Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community" w UI. Kafelki pobierane na bieżąco do wyświetlenia (bez pobierania offline/bulk), cache przeglądarki. Przy skali/komercjalizacji ponownie sprawdzić warunki ArcGIS Location Platform. |
+| Mapa topograficzna | Esri World Topo Map | Jak wyżej; atrybucja „Powered by Esri — Esri, HERE, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors". |
+| Rzeźba terenu (DEM) | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Tilezen/Mapzen, AWS Open Data), format Terrarium | Dane m.in. SRTM/GMTED2010 courtesy of USGS, ETOPO1 (NOAA), EU-DEM — atrybucja w UI. |
+| Układy lotnisk | [OpenStreetMap](https://www.openstreetmap.org) (aeroway: runway/taxiway/apron/terminal/hangar), wypieczone do `airport-osm-data.ts` | © OpenStreetMap contributors, licencja ODbL. |
+| Pogoda METAR | [NOAA Aviation Weather Center](https://aviationweather.gov) | Domena publiczna, bez klucza; limit 100 zapytań/min chroniony 5-minutowym cache serwera. |
+| Obrys Polski | [Natural Earth](https://www.naturalearthdata.com) 1:10m | Domena publiczna; uproszczony do 569 punktów. |
+| Miasta, lotniska, pasy | Współrzędne i dane AIP/OurAirports | Wpisane w `src/lib/geo.ts`. |
 
-Przeglądarka nie może odpytywać źródeł ADS-B bezpośrednio (brak CORS), dlatego dane pobiera
-serwerowy route handler `src/app/api/aircraft/route.ts` z 4-sekundowym cache — limity źródeł
-są chronione niezależnie od liczby odwiedzających. Samoloty filtrowane są do obrysu Polski
-z 28-kilometrowym buforem przy granicy (bez ruchu z Pragi/Berlina). Przy awarii obu źródeł
-zwracany jest ostatni dobry odczyt z jego prawdziwym czasem, a UI oznacza dane jako nieaktualne —
-strona nigdy nie nazywa replayu ani symulacji danymi na żywo.
+Przeglądarka nie odpytyuje źródeł ADS-B bezpośrednio (brak CORS) — robi to
+serwerowy route handler z cache, więc limity źródeł są chronione niezależnie od
+liczby odwiedzających. Samoloty filtrowane są do obrysu Polski z 28 km buforem.
+Przy awarii obu źródeł pokazywany jest ostatni dobry odczyt z prawdziwym czasem,
+oznaczony jako nieaktualny. Strona nigdy nie nazywa replayu ani symulacji danymi
+na żywo.
 
 ## Uczciwe ograniczenia
 
-- **Skala makiety:** kształt Polski i pozycje samolotów są prawdziwe, ale wysokość lotu
-  (skala pierwiastkowa), rozmiar samolotów i makiety lotnisk (ok. 6×) są powiększone
-  dla czytelności na telefonie.
-- **Makiety lotnisk są stylizowane**, nie są modelami CAD: prawdziwe miejsce i kierunki pasów,
-  uproszczone terminale, wieże i płyty. Kolejne lotniska dokładane etapami.
-- **Pokrycie ADS-B:** część ruchu, zwłaszcza wojskowego, nie nadaje publicznego ADS-B
-  i nie będzie widoczna. Brak samolotu na radarze nie dowodzi, że go tam nie ma.
-- **Trasy lotów:** źródła ADS-B ich nie podają, więc strona ich nie pokazuje ani nie zgaduje.
-  Faza lotu (lądowanie/start) szacowana jest wyłącznie z wysokości i prędkości pionowej.
-- To projekt hobbystyczny, **nie narzędzie nawigacyjne**.
-
-## Architektura
-
-```
-src/
-  app/
-    page.tsx              strona główna
-    layout.tsx            metadane SEO (PL)
-    globals.css           układ mobile-first (bottom sheet, duże cele dotykowe)
-    api/aircraft/route.ts serwerowy proxy ADS-B (adsb.fi → adsb.lol, cache, filtr Polski)
-  components/
-    RadarApp.tsx          UI + scena Three.js, kamery, etykiety HTML, interpolacja ruchu
-  lib/
-    geo.ts                projekcja km, miasta, lotniska, test „w Polsce”
-    geo-data.ts           obrysy Natural Earth (wygenerowane, uproszczone)
-    aircraft-logic.ts     malowania, filtry, liczniki, declutter etykiet, skalowanie modeli
-    scene.ts              makieta Polski, teren, góry, rzeki, makiety lotnisk, modele samolotów
-    types.ts
-tests/logic.test.ts       testy: projekcja, proporcje kraju, filtry/liczniki, fallback, etykiety
-```
-
-Etykiety samolotów/miast/lotnisk renderowane są jako HTML nad sceną i przechodzą declutter
-wg priorytetu (wybrany > wojskowy > nisko lecący > lotnisko > miasto), z zakazem nachodzenia
-na pasek górny, arkusz dolny, przyciski zoomu i krawędzie ekranu. Przy widoku całej Polski
-gęste grupy zwijane są w znaczniki `+N`. Rozmiar modeli zależy od odległości kamery
-i odległości do najbliższego sąsiada, żeby po przybliżeniu samoloty się nie zlewały.
-
-## Co dalej
-
-- Szczegółowe makiety kolejnych lotnisk (Katowice, Wrocław, Poznań, Modlin…).
-- Trasy lotów z dodatkowego źródła (np. FlightAware) — z oznaczeniem pochodzenia.
-- Pogoda METAR przy lotniskach i tryb nocny zgodny z godziną.
-- Powiadomienia o ciekawych/wojskowych samolotach wlatujących do Polski.
+- **Skala**: geografia i pozycje są prawdziwe, ale wysokość terenu jest
+  przeskalowana ×6, wysokość lotu skompresowana (skala potęgowa), makiety
+  lotnisk powiększone ×6, a samoloty w trybie czytelnym znacznie większe niż
+  w rzeczywistości (tryb realistyczny: prawdziwe wymiary ×16 / ×6 przy lotnisku).
+- **Budynki lotnisk** mają prawdziwy obrys z OSM, ale przybliżoną wysokość
+  i uproszczone elewacje; modele samolotów są proceduralne (nie CAD producentów),
+  malowania uproszczone do kolorów, ogona i napisu linii.
+- **Warstwa CTR/TMA jest przybliżona** (okręgi wokół lotnisk, nie oficjalne
+  granice przestrzeni), **pas w użyciu jest wnioskowaniem z wiatru METAR**
+  (nie ATIS), chmury są schematyczne, a ETA do najbliższego lotniska to
+  szacunek z bieżącej prędkości, nie trasa. Źródła ADS-B nie podają tras lotów,
+  więc ich nie zgadujemy.
+- Część ruchu — zwłaszcza wojskowego — nie nadaje publicznego ADS-B i nie będzie
+  widoczna. Replay odtwarza tylko pozycje nagrane w tej przeglądarce od otwarcia
+  strony (maks. 30 minut).
+- To nie jest narzędzie nawigacyjne.
