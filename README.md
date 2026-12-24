@@ -4,7 +4,31 @@ Samoloty nad Polską **na żywo** na realistycznej mapie satelitarnej 3D z prawd
 rzeźbą terenu — strona w Next.js (App Router + TypeScript + Three.js), projektowana
 najpierw na telefon. Instalowalna jako PWA (manifest + ikony).
 
-## Co potrafi (v2)
+## Interfejs mobilny (v3)
+
+Aplikacja mobilna, nie strona z przyciskami — mapa zajmuje większość ekranu:
+
+- **Kompaktowy pasek góry**: nazwa, wskaźnik LIVE z liczbą samolotów i wiekiem
+  danych, wyszukiwarka i warstwy. Nic więcej na stałe.
+- **Dolna nawigacja** (5 zakładek, ikony SVG, cele ≥48 px, safe-area):
+  Radar / Loty / Lotniska / Widoki / Menu.
+- **Bottom sheety** z uchwytem, przeciąganiem i punktami peek/half/full
+  (jeden naraz; gest w dół zamyka): lista lotów z filtrami segmentowanymi,
+  sortowaniem i ulubionymi; karty lotnisk z METAR i pasem w użyciu; siatka
+  widoków kamery; menu z kartami warstw mapy (podglądy), ustawieniami
+  wyświetlania, replayem, historią alertów, ulubionymi, pomocą, źródłami
+  i instalacją PWA; karta wybranego lotu w trybie peek (mapa widoczna).
+- **Wyszukiwarka pełnoekranowa** z ostatnimi wyborami i podpowiedziami
+  (makiety lotnisk, wojskowe na radarze).
+- Alerty jako kompaktowy toast na mapie (auto-znikanie), historia w Menu.
+  Przyciski mapy: warstwy, centrowanie na Polsce, kompas z resetem północy,
+  zoom. Stany ładowania (skeleton), błędu z ponowieniem i nieaktualnych danych
+  po polsku; haptyka przy wyborze (przełącznik), `prefers-reduced-motion`,
+  aria-labels po polsku, 100dvh i safe areas.
+- Responsywność: telefony 360–430 px, telefon w poziomie (nawigacja z boku,
+  panel z prawej) i desktop (panel boczny zamiast arkusza).
+
+## Co potrafi (v2, zachowane w v3)
 
 - **Prawdziwa mapa**: zdjęcia satelitarne Esri World Imagery jako tekstura terenu,
   z łatką szczegółów (LOD) podążającą za kamerą — przy lotnisku kafelki z13,
@@ -57,7 +81,8 @@ Weryfikacja:
 
 ```bash
 npm test         # testy jednostkowe (Vitest): projekcja, kafelki/DEM, słońce,
-                 # replay, alerty, METAR/pas w użyciu, warstwy
+                 # replay, alerty, METAR/pas w użyciu, warstwy, UI v3
+                 # (punkty zatrzymania sheetów, sortowanie, ostatnie wybory)
 npm run lint
 npm run build
 npm run start
